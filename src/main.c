@@ -78,12 +78,21 @@ POINT32 hand_offs[] = {
     { 0, 0 }, { 0, 0 }, { 0, 0 }
 };
 
-
-
-
 bool point_in_ball(Ball *b, Vec point)
 {
 
+}
+
+Ball *get_ball_at_point(Vec point)
+{
+    for_balls {
+        if (b->state != BALL_AIRBORNE) continue;
+        fx mag2 = vec_mag2(vec_sub(b->pos, point));
+        if (!fx_gt(mag2, FXi(10*10)/*fx_mul(RADIUS, RADIUS)*/)) {
+            return b;
+        }
+    }
+    return NULL;
 }
 
 int draw_balls(int oam_index)
@@ -230,16 +239,82 @@ Ball simulate_ball(Ball b)
     return n;
 }
 
-Ball *get_ball_at_point(Vec point)
+void simulate_hand(Hand *hand)
 {
-    for_balls {
-        if (b->state != BALL_AIRBORNE) continue;
-        fx mag2 = vec_mag2(vec_sub(b->pos, point));
-        if (!fx_gt(mag2, FXi(10*10)/*fx_mul(RADIUS, RADIUS)*/)) {
-            return b;
-        }
+    Vec idle_point  = (Vec){ FXi(hand->right ? (240 - IDLE_POINT_X) : IDLE_POINT_X), IDLE_POINT_Y };
+    Vec catch_point = (Vec){ FXi(hand->right ? (240 - CATCH_POINT_X) : CATCH_POINT_X), CATCH_POINT_Y };
+    Vec throw_point = (Vec){ FXi(hand->right ? (240 - THROW_POINT_X) : THROW_POINT_X), THROW_POINT_Y };
+    switch (hand->state)
+    {
+        case HAND_IDLE: {
+            if (key_hit(1 << KI_L)) {
+                hand->state = HAND_GRAB;
+                hand->t = 0;
+            }
+            // if the button is still being held after, long throw
+        } break;
+
+        case HAND_GRAB: {
+            // TODO: the input window can be more generous than the animation
+            // lerp to the catch position
+            hand->t += 1;
+            if (hand->t >= CATCH_DELAY) {
+                Ball *caught = get_ball_at_point(catch_point);
+                if (caught) {
+                    caught->state = hand->right ? BALL_HELD_RIGHT : BALL_HELD_LEFT;
+                    hand->held_ball = caught;
+                    hand->state = HAND_HOLDING;
+                    hand->t = 0;
+                } else {
+                    hand->state = HAND_MISSED;
+                    hand->t = 0;
+                }
+            }
+        } break;
+
+        case HAND_MISSED: {
+            hand->t += 1;
+            if (hand->t >= WHIFF_DELAY) {
+                hand->state = HAND_IDLE;
+                hand->t = 0;
+            }
+        } break;
+
+        case HAND_HOLDING: {
+            hand->t += 1;
+            
+            if (key_released(1 << KI_L)) {
+                if (hand->t < SHORT_THROW_WINDOW) {
+                    hand->state = HAND_SHORT_THROW;
+                    hand->t = 0;
+                } else {
+                    hand->state = HAND_LONG_THROW;
+                    hand->t = 0;
+                }
+                //hand->state = HAND_LONG_THROW;
+            } else if (key_is_up(1 << KI_L)) {
+                // already 
+                // TODO
+                hand->state = HAND_SHORT_THROW;
+                hand->t = 0;
+            }
+        } break;
+
+        case HAND_LONG_THROW: {
+            hand->t += 1;
+            // anim and then let go and do physics
+            if (hand->t >= LONG_THROW_DELAY) {
+                Ball *held = hand->held_ball;   // this should never be NULL
+                if (held) {
+                    held->state = BALL_AIRBORNE;
+                    held->vel.x = THROW_FORCE_H;
+                    held->vel.y = fx_neg(THROW_FORCE_V);
+                }
+                hand->held_ball = NULL;
+                hand->state = HAND_IDLE;  // TODO: actually go to recover
+            }
+        } break;
     }
-    return NULL;
 }
 
 int main()
@@ -327,84 +402,10 @@ int main()
 
        
         Hand *hand = &g.left_hand;
-        bool right = false;
-
-        Vec idle_point = (Vec){ FXi(right ? (240 - IDLE_POINT_X) : IDLE_POINT_X), IDLE_POINT_Y };
-        Vec catch_point = (Vec){ FXi(right ? (240 - CATCH_POINT_X) : CATCH_POINT_X), CATCH_POINT_Y };
-        Vec throw_point = (Vec){ FXi(right ? (240 - THROW_POINT_X) : THROW_POINT_X), THROW_POINT_Y };
-        switch (hand->state)
-        {
-            case HAND_IDLE: {
-                if (key_hit(1 << KI_L)) {
-                    hand->state = HAND_GRAB;
-                    hand->t = 0;
-                }
-                // if the button is still being held after, long throw
-            } break;
-
-            case HAND_GRAB: {
-                // TODO: the input window can be more generous than the animation
-                // lerp to the catch position
-                hand->t += 1;
-                if (hand->t >= CATCH_DELAY) {
-                    Ball *caught = get_ball_at_point(catch_point);
-                    if (caught) {
-                        b->state = BALL_HELD_LEFT;
-                        hand->held_ball = b;
-                        hand->state = HAND_HOLDING;
-                        hand->t = 0;
-                    } else {
-                        hand->state = HAND_MISSED;
-                        hand->t = 0;
-                    }
-                }
-            } break;
-
-            case HAND_MISSED: {
-                hand->t += 1;
-                if (hand->t >= WHIFF_DELAY) {
-                    hand->state = HAND_IDLE;
-                    hand->t = 0;
-                }
-            } break;
-
-            case HAND_HOLDING: {
-                hand->t += 1;
-                
-                if (key_released(1 << KI_L)) {
-                    if (hand->t < SHORT_THROW_WINDOW) {
-                        hand->state = HAND_SHORT_THROW;
-                        hand->t = 0;
-                    } else {
-                        hand->state = HAND_LONG_THROW;
-                        hand->t = 0;
-                    }
-                    //hand->state = HAND_LONG_THROW;
-                } else if (key_is_up(1 << KI_L)) {
-                    // already 
-                    // TODO
-                    hand->state = HAND_SHORT_THROW;
-                    hand->t = 0;
-                }
-            } break;
-
-            case HAND_LONG_THROW: {
-                hand->t += 1;
-                // anim and then let go and do physics
-                if (hand->t >= LONG_THROW_DELAY) {
-                    Ball *held = hand->held_ball;   // this should never be NULL
-                    if (held) {
-                        held->state = BALL_AIRBORNE;
-                        held->vel.x = THROW_FORCE_H;
-                        held->vel.y = fx_neg(THROW_FORCE_V);
-                        hand->held_ball = NULL;
-                        hand->state = HAND_IDLE;  // TODO: actually go to recover
-                    }
-                }
-            } break;
-        }
-hand_done:
-
+        
+        simulate_hand(&g.left_hand);
+        simulate_hand(&g.right_hand);
+       
         if (key_hit(1 << KI_B)) {
             // spawn ball
             Ball *b = new_ball();
