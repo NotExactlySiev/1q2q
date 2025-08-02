@@ -406,25 +406,33 @@ void simulate_thing(Thing *t)
 
     const Keyframe accs_x[] = {
         { 10    , FXf(0)    },
-        { 3     , FXf(-0.3) },
+        { 3     , FXf(-0.9) },
         { 20    , FXf(0)    },
-        { 60    , FXf(0.1)  },
+        
+        //{ -1 },
+        { 12    , FXf(0.45)  },
+        { 120    , FXf(0)  },
         { -1 },
     };
 
     const Keyframe accs_y[] = {
-        { 10    , FXf(0)    },
-        { 4     , FXf(0.3)  },
-        { 35    , FXf(0)    },
-        { 25    , FXf(-0.25)  },
+        { 120    , FXf(0)  },
+        { 4      , FXf(0.4)  },
         
         { -1 },
     };
+
+    // states:
+    // not moving
+    // following keyframe
+    // going to target
+    // done
 
     Keyframe *kf_x = get_keyframe(t->t, accs_x);
     Keyframe *kf_y = get_keyframe(t->t, accs_y);
     if (!kf_x || !kf_y) {
         t->done = true;
+        // actually switch to the mode where you go towards the target
         return;
     }
     t->acc.x = kf_x->val;
@@ -490,10 +498,14 @@ int main()
     g.right_hand.state = HAND_IDLE;
 
     Thing thing;
+    Thing thing_origin;
 
     // temp
     thing.vel = (Vec){ FX(0), FX(0) };
     thing.pos = (Vec){ FXi(140), FXi(60) };
+
+    thing_origin.vel = (Vec){ FX(0), FX(0) };
+    thing_origin.pos = (Vec){ FXi(140), FXi(60) };
 
     Vec scroll = (Vec){ FX(0), FX(0) };
     Vec dscroll = (Vec){ FXf(0.4), FXf(0.3) };
@@ -511,6 +523,7 @@ int main()
         oam_next = draw_hand(&g.left_hand, oam_next);
         oam_next = draw_hand(&g.right_hand, oam_next);
         oam_next = draw_thing(&thing, oam_next);
+        oam_next = draw_thing(&thing_origin, oam_next);
 
         key_poll();
        
