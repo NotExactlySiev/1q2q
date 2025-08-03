@@ -3,7 +3,7 @@
 #include <stdbool.h>
 // fixed point code borrowed from my playstation stuff and modified
 // 9 magnitude bits is more than enough
-#define PREC     (10)
+#define PREC     (12)
 #define ONE      (1 << PREC)
 
 typedef struct {
@@ -26,6 +26,7 @@ fx fx_sub(fx a, fx b);
 fx fx_mul(fx a, fx b);
 fx fx_div(fx a, fx b);
 fx fx_neg(fx v);
+int fx_sgn(fx v);
 //fx fx_clamp(fx x, fx a, fx b);
 bool fx_gt(fx a, fx b);
 bool fx_ge(fx a, fx b);
@@ -36,3 +37,4 @@ Vec vec_mul(Vec a, Vec b);
 fx vec_mag2(Vec a);
 Vec vec_scale(Vec v, fx s);
 Vec vec_neg(Vec v);
+Vec vec_zero(void);

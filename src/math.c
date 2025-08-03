@@ -43,6 +43,13 @@ fx fx_clamp(fx x, fx a, fx b)
     return x;
 }
 
+int fx_sgn(fx v)
+{
+    if (v.v > 0) return 1;
+    if (v.v < 0) return -1;
+    return 0;
+}
+
 bool fx_gt(fx a, fx b)
 {
     return a.v > b.v;
@@ -102,5 +109,13 @@ Vec vec_neg(Vec v)
     return (Vec) {
         .x = fx_neg(v.x),
         .y = fx_neg(v.y),
+    };
+}
+
+Vec vec_zero(void)
+{
+    return (Vec) {
+        .x = FX(0),
+        .y = FX(0),
     };
 }

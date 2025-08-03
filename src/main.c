@@ -1,5 +1,6 @@
 #include <tonc.h>
 #include "ball.h"
+#include "anim.h"
 /*
 TODO:
 
@@ -9,7 +10,7 @@ X bring the actual fixed point stuff
 
 - why aren't things fully symmetric?
 - what is the jitter?
-- background
+- backgroundf
 - tutorial messages
 
 */
@@ -41,16 +42,24 @@ typedef struct {
     // input buffering etc
     bool right;
     Ball *held_ball;    // don't love this
+
+    Thing anim;
 } Hand;
 
 #define RADIUS  FX(19*ONE/2)
 
 #define NBALLS  32
 
+enum {
+    STATE_MENU,
+    STATE_PLAY,
+};
+
 struct {
     Ball balls[NBALLS];
     Hand left_hand;
     Hand right_hand;
+    int state;
 } g;
 
 
@@ -76,16 +85,6 @@ void draw_ball(Ball *ball, int i)
         .attr2 = ATTR2_ID(0),
     };
 };
-
-POINT32 hand_offs[] = {
-    // TODO: keyframes instead of frame by frame
-    { 0, 0 }, { 0, 0 }, { 0, 0 }
-};
-
-bool point_in_ball(Ball *b, Vec point)
-{
-
-}
 
 Ball *get_ball_at_point(Vec point)
 {
@@ -119,8 +118,8 @@ int draw_balls(int oam_index)
 
 // 2 * v0 / G = 60
 // v0 = 60 * G / 2
-#define G  (0.244)  // adjust this
-#define V0  (60.0*G/2.0)
+#define G  (0.21)  // adjust this
+#define V0  (75.0*G/2.0)
 
 #define ITERS       2
 
@@ -131,28 +130,31 @@ int draw_balls(int oam_index)
 #define MAX_DX             FXf(1.0/(ITERS))
 
 #define THROW_FORCE_V      FXf(V0/(ITERS))
-#define THROW_FORCE_H      FXf(5/(ITERS))
+#define THROW_FORCE_H      FXf(4.05/(ITERS))
 
 // these need more adjusting
-#define SHORT_THROW_FORCE_V      FXf(2.5/(ITERS))
-#define SHORT_THROW_FORCE_H      FXf(8.0/(ITERS))
+#define SHORT_THROW_FORCE_V      FXf(2.75/(ITERS))
+#define SHORT_THROW_FORCE_H      FXf(6.0/(ITERS))
 
 // X has to be mirrored for right hand
-#define CATCH_POINT_X      28
-#define CATCH_POINT_Y      FXi(137)
+#define HAND_POINT(x, y)    ((Vec){ hand->right ? FXi(240 - x - 1) : FXi(x), FXi(y) })
 
-#define THROW_POINT_X      62
-#define THROW_POINT_Y      FXi(128)
+#define SPAWN_X         35
 
-#define IDLE_POINT_X       38
-#define IDLE_POINT_Y       FXi(130)
+#define IDLE_POINT      HAND_POINT(41, 138)
+#define CATCH_POINT     HAND_POINT(SPAWN_X, 143)      
+#define FAR_POINT       HAND_POINT(14, 148)
+#define HOLD_POINT      HAND_POINT(47, 155)
+#define SHORT_POINT     HAND_POINT(58, 143)
+#define LONG_POINT      HAND_POINT(57, 141)
 
-#define CATCH_DELAY         4
-#define WHIFF_DELAY         11
+#define CATCH_DELAY         5
+#define WHIFF_DELAY         9
 #define SHORT_THROW_WINDOW  8
-#define LONG_THROW_DELAY    7
+#define LONG_THROW_DELAY    5
 #define SHORT_THROW_DELAY   5
-
+#define LONG_RECOVER_TIME   2
+#define SHORT_RECOVER_TIME  8
 
 fx fx_ratio(int a, int b)
 {
@@ -164,48 +166,12 @@ Vec vec_lerp(Vec a, Vec b, fx factor)
     return vec_add(a, vec_scale(vec_sub(b, a), factor));
 }
 
-Vec hand_pos(Hand *hand)
-{
-    Vec idle_point = (Vec){ FXi(hand->right ? (240 - IDLE_POINT_X - 1) : IDLE_POINT_X), IDLE_POINT_Y };
-    Vec catch_point = (Vec){ FXi(hand->right ? (240 - CATCH_POINT_X - 1) : CATCH_POINT_X), CATCH_POINT_Y };
-    Vec throw_point = (Vec){ FXi(hand->right ? (240 - THROW_POINT_X - 1) : THROW_POINT_X), THROW_POINT_Y };
-
-    switch (hand->state)
-    {
-        case HAND_IDLE: {
-            return idle_point;
-        } break;
-
-        case HAND_GRAB: {
-            return vec_lerp(idle_point, catch_point, fx_ratio(hand->t, CATCH_DELAY));
-        } break;
-
-        case HAND_MISSED: {
-            // TODO
-            return vec_lerp(catch_point, idle_point, fx_ratio(hand->t, WHIFF_DELAY));
-        } break;
-
-        case HAND_HOLDING: {
-            // TODO
-            return idle_point;
-        } break;
-
-        case HAND_LONG_THROW: {
-            return vec_lerp(catch_point, throw_point, fx_ratio(hand->t, LONG_THROW_DELAY));
-        } break;
-
-        case HAND_SHORT_THROW: {
-            // TODO
-            return idle_point;
-        } break;
-    }
-}
-
 int draw_hand(Hand *hand, int i)
 {
-    Vec pos = hand_pos(hand);
+    Vec pos = get_pos(&hand->anim);
 
     int frame = (hand->state == HAND_HOLDING)
+             || (hand->state == HAND_GRAB)
              || (hand->state == HAND_LONG_THROW)
              || (hand->state == HAND_SHORT_THROW)
              || (hand->state == HAND_LONG_RECOVER)
@@ -213,25 +179,23 @@ int draw_hand(Hand *hand, int i)
     
     frame = 1 - frame;
     Vec adjust = frame == 0 
-        ? (Vec){ hand->right ? FXi(31-14) : FXi(14), FXi(32) }
-        : (Vec){ hand->right ? FXi(31-14) : FXi(14), FXi(30) };
-
+        ? (Vec){ hand->right ? FXi(31-16) : FXi(16), FXi(34) }
+        : (Vec){ hand->right ? FXi(31-16) : FXi(16), FXi(31) };
     Vec sprite_pos = vec_sub(pos, adjust);
-
 
     int flip = hand->right ? ATTR1_HFLIP : 0;
     oam_mem[i++] = (OBJ_ATTR){
-        .attr0 = ATTR0_Y(fxtoi(sprite_pos.y)) | ATTR0_TALL | ATTR0_8BPP,
-        .attr1 = ATTR1_X(fxtoi(sprite_pos.x)) | ATTR1_SIZE_64 | flip,
+        .attr0 = ATTR0_Y(fxtoi(sprite_pos.y) & ATTR0_Y_MASK) | ATTR0_TALL | ATTR0_8BPP,
+        .attr1 = ATTR1_X(fxtoi(sprite_pos.x) & ATTR1_X_MASK) | ATTR1_SIZE_64 | flip,
         .attr2 = ATTR2_ID(64*2 + 8 * frame) | ATTR2_PRIO(1),
     };
     
     // point
-    oam_mem[i++] = (OBJ_ATTR){
-        .attr0 = ATTR0_Y(fxtoi(pos.y)) | ATTR0_TALL | ATTR0_8BPP,
-        .attr1 = ATTR1_X(fxtoi(pos.x)) | ATTR1_SIZE_64,
-        .attr2 = ATTR2_ID((72)*2) | ATTR2_PRIO(0),
-    };
+    //oam_mem[i++] = (OBJ_ATTR){
+    //    .attr0 = ATTR0_Y(fxtoi(pos.y)) | ATTR0_TALL | ATTR0_8BPP,
+    //    .attr1 = ATTR1_X(fxtoi(pos.x)) | ATTR1_SIZE_64,
+    //    .attr2 = ATTR2_ID((72)*2) | ATTR2_PRIO(0),
+    //};
 
     return i;
 };
@@ -258,38 +222,45 @@ Ball simulate_ball(Ball b)
             }
 
             n.pos = vec_add(n.pos, n.vel);
-            if (fx_gt(n.pos.x, FXi(250))
-             || !fx_gt(n.pos.x, FXi(-10))
-             || fx_gt(n.pos.y, FXi(170))
-             || !fx_gt(n.pos.y, FXi(-10))
+            if (fx_gt(n.pos.x, FXi(240 + 20))
+             || !fx_gt(n.pos.x, FXi(-20))
+             || fx_gt(n.pos.y, FXi(180 + 20))
+             || !fx_gt(n.pos.y, FXi(-20))
             ) {
                 n.state = BALL_INACTIVE;
             }
         } break;
 
         case BALL_HELD_LEFT: {
-            n.pos = hand_pos(&g.left_hand);
+            n.pos = get_pos(&g.left_hand.anim);
         } break;
 
 
         case BALL_HELD_RIGHT: {
-            n.pos = hand_pos(&g.right_hand);
+            n.pos = get_pos(&g.right_hand.anim);
         } break;
     }
 
     return n;
 }
 
+void hand_init(Hand *hand, bool right)
+{
+    hand->state = HAND_IDLE;
+    hand->right = right;
+    set_position(&hand->anim, IDLE_POINT);
+}
+
 void simulate_hand(Hand *hand)
 {
-    Vec idle_point  = (Vec){ FXi(hand->right ? (240 - IDLE_POINT_X) : IDLE_POINT_X), IDLE_POINT_Y };
-    Vec catch_point = (Vec){ FXi(hand->right ? (240 - CATCH_POINT_X) : CATCH_POINT_X), CATCH_POINT_Y };
-    Vec throw_point = (Vec){ FXi(hand->right ? (240 - THROW_POINT_X) : THROW_POINT_X), THROW_POINT_Y };
     uint button = 1 << (hand->right ? KI_R : KI_L);
+
     switch (hand->state)
     {
         case HAND_IDLE: {
             if (key_hit(button)) {
+                speed_up(&hand->anim, CATCH_POINT, CATCH_DELAY);
+                //go_to(&hand->anim, FAR_POINT, 4);
                 hand->state = HAND_GRAB;
                 hand->t = 0;
             }
@@ -297,17 +268,17 @@ void simulate_hand(Hand *hand)
         } break;
 
         case HAND_GRAB: {
-            // TODO: the input window can be more generous than the animation
-            // lerp to the catch position
-            hand->t += 1;
-            if (hand->t >= CATCH_DELAY) {
-                Ball *caught = get_ball_at_point(catch_point);
+            if (hand->t++ >= CATCH_DELAY) {
+                //go_to(&hand->anim, FAR_POINT, 2);
+                Ball *caught = get_ball_at_point(CATCH_POINT);
                 if (caught) {
+                    go_to(&hand->anim, FAR_POINT, 3);
                     caught->state = hand->right ? BALL_HELD_RIGHT : BALL_HELD_LEFT;
                     hand->held_ball = caught;
                     hand->state = HAND_HOLDING;
                     hand->t = 0;
                 } else {
+                    go_to(&hand->anim, IDLE_POINT, 6);
                     hand->state = HAND_MISSED;
                     hand->t = 0;
                 }
@@ -315,37 +286,36 @@ void simulate_hand(Hand *hand)
         } break;
 
         case HAND_MISSED: {
-            hand->t += 1;
-            if (hand->t >= WHIFF_DELAY) {
+            if (hand->t++ >= WHIFF_DELAY) {
                 hand->state = HAND_IDLE;
                 hand->t = 0;
             }
         } break;
 
         case HAND_HOLDING: {
-            hand->t += 1;
-            
+            if (hand->t++ == 2) {
+                go_to(&hand->anim, HOLD_POINT, 10);
+            }
             if (key_released(button)) {
                 if (hand->t < SHORT_THROW_WINDOW) {
-                    hand->state = HAND_SHORT_THROW;
-                    hand->t = 0;
+                    goto short_throw;
+                    
                 } else {
+                    speed_up(&hand->anim, LONG_POINT, 10);
                     hand->state = HAND_LONG_THROW;
                     hand->t = 0;
                 }
-                //hand->state = HAND_LONG_THROW;
             } else if (key_is_up(button)) {
-                // already 
-                // TODO
+                short_throw:
+                speed_up(&hand->anim, SHORT_POINT, SHORT_THROW_DELAY);
                 hand->state = HAND_SHORT_THROW;
                 hand->t = 0;
             }
         } break;
 
         case HAND_LONG_THROW: {
-            hand->t += 1;
             // anim and then let go and do physics
-            if (hand->t >= LONG_THROW_DELAY) {
+            if (hand->t++ >= LONG_THROW_DELAY) {
                 Ball *held = hand->held_ball;   // this should never be NULL
                 if (held) {
                     held->state = BALL_AIRBORNE;
@@ -353,14 +323,23 @@ void simulate_hand(Hand *hand)
                     held->vel.y = fx_neg(THROW_FORCE_V);
                 }
                 hand->held_ball = NULL;
-                hand->state = HAND_IDLE;  // TODO: actually go to recover
+                hand->state = HAND_LONG_RECOVER;  // TODO: actually go to recover
+                hand->t = 0;
+            }
+        } break;
+
+        case HAND_LONG_RECOVER: {
+            // anim and then let go and do physics
+            if (hand->t++ >= LONG_RECOVER_TIME) {
+                go_to(&hand->anim, IDLE_POINT, 2);
+                hand->state = HAND_IDLE;
+                hand->t = 0;
             }
         } break;
 
         case HAND_SHORT_THROW: {
-            hand->t += 1;
             // anim and then let go and do physics
-            if (hand->t >= SHORT_THROW_DELAY) {
+            if (hand->t++ >= SHORT_THROW_DELAY) {
                 Ball *held = hand->held_ball;   // this should never be NULL
                 if (held) {
                     held->state = BALL_AIRBORNE;
@@ -368,153 +347,69 @@ void simulate_hand(Hand *hand)
                     held->vel.y = fx_neg(SHORT_THROW_FORCE_V);
                 }
                 hand->held_ball = NULL;
-                hand->state = HAND_IDLE;  // TODO: actually go to recover
+                hand->state = HAND_SHORT_RECOVER;  // TODO: actually go to recover
+                hand->t = 0;
+                go_to(&hand->anim, IDLE_POINT, 2);
+            }
+        } break;
+
+        case HAND_SHORT_RECOVER: {
+            // anim and then let go and do physics
+            if (hand->t++ >= SHORT_RECOVER_TIME) {
+                go_to(&hand->anim, IDLE_POINT, 2);
+                hand->state = HAND_IDLE;
+                hand->t = 0;
             }
         } break;
     }
+
+    simulate_thing(&hand->anim);
 }
-
-typedef struct {
-    bool done;
-    Vec pos, vel, acc;
-    int t;
-} Thing;
-
-typedef struct {
-    int duration;
-    //Vec acc;
-    fx val;
-} Keyframe;
-
-const Keyframe *get_keyframe(int t, const Keyframe keyframes[])
-{
-    int cum = 0;
-    for (const Keyframe *kf = keyframes; kf->duration != -1; kf++) {
-        cum += kf->duration;
-        if (t < cum) {
-            return kf;
-        }
-    }
-    return NULL;
-}
-
-// yeah we want something like this lol
-void simulate_thing(Thing *t)
-{
-    if (t->done)
-        return;
-
-    const Keyframe accs_x[] = {
-        { 10    , FXf(0)    },
-        { 3     , FXf(-0.9) },
-        { 20    , FXf(0)    },
-        
-        //{ -1 },
-        { 12    , FXf(0.45)  },
-        { 120    , FXf(0)  },
-        { -1 },
-    };
-
-    const Keyframe accs_y[] = {
-        { 120    , FXf(0)  },
-        { 4      , FXf(0.4)  },
-        
-        { -1 },
-    };
-
-    // states:
-    // not moving
-    // following keyframe
-    // going to target
-    // done
-
-    Keyframe *kf_x = get_keyframe(t->t, accs_x);
-    Keyframe *kf_y = get_keyframe(t->t, accs_y);
-    if (!kf_x || !kf_y) {
-        t->done = true;
-        // actually switch to the mode where you go towards the target
-        return;
-    }
-    t->acc.x = kf_x->val;
-    t->acc.y = kf_y->val;
-
-    t->t++;
-    t->vel = vec_add(t->vel, t->acc);
-    t->pos = vec_add(t->pos, t->vel);
-}
-
-
-int draw_thing(Thing *t, int i)
-{
-    if (t->done) {
-        return i;
-    } 
-    // point
-    oam_mem[i++] = (OBJ_ATTR){
-        .attr0 = ATTR0_Y(fxtoi(t->pos.y)) | ATTR0_TALL | ATTR0_8BPP,
-        .attr1 = ATTR1_X(fxtoi(t->pos.x)) | ATTR1_SIZE_64,
-        .attr2 = ATTR2_ID((72)*2) | ATTR2_PRIO(0),
-    };
-
-    return i;
-};
-
 
 int main()
 {
-    dispcnt = DCNT_MODE0 | DCNT_OBJ ;//| DCNT_BG2;
+    dispcnt = DCNT_MODE0 | DCNT_OBJ | DCNT_BG0 | DCNT_BG1;
     REG_DISPCNT = dispcnt;
-    REG_BG2CNT = BG_8BPP | BG_SIZE3 | BG_PRIO(3) | BG_SBB(16) | BG_CBB(0);
+    REG_BG0CNT = BG_8BPP | BG_SIZE0 | BG_PRIO(3) | BG_SBB(16) | BG_CBB(0);
+    REG_BG1CNT = BG_8BPP | BG_SIZE0 | BG_PRIO(2) | BG_SBB(17) | BG_CBB(0);
+
 
     upload_textures();
-    oam_init(oam_mem, 256);
-   
-    /*
-    Ball *b = new_ball();
-    b->state = BALL_AIRBORNE;
-    b->pos = (Vec){ FXi(210), FXi(120) };
-    b->vel = (Vec){ FX(-2000), FX(-3000) };
-    
-    b = new_ball();
-    b->state = BALL_AIRBORNE;
-    b->pos = (Vec){ FXi(10), FXi(120) };
-    b->vel = (Vec){ FX(2000), FX(-3000) };
-    */
-    /*
-    for (int i = 0; i < NBALLS-1; i++) {
-        Ball b = g.balls[i];
-        for (int k = 0; k < 12; k++) {
-            b = simulate_ball(b);
+
+    // draw the background
+    se_fill(se_mem[16], 1);
+    for (int j = 0; j < 32; j += 2) {
+        for (int i = 2*((j/2)%2); i < 32; i += 4) {
+            se_mem[17][j * 32 + i] = 2;
+            se_mem[17][j * 32 + i + 1] = 3;
+            se_mem[17][j * 32 + 32 + i] = 4;
+            se_mem[17][j * 32 + 32 + i + 1] = 5;
         }
-        g.balls[i+1] = b;
     }
-    return;
-    */
 
-    g.left_hand.right = false;
-    g.right_hand.right = true;
+    se_mem[18][32 * 6 + 10] = 3;
 
-    g.left_hand.state = HAND_IDLE;
-    g.right_hand.state = HAND_IDLE;
+    oam_init(oam_mem, 256);
 
-    Thing thing;
-    Thing thing_origin;
+    hand_init(&g.left_hand, false);
+    hand_init(&g.right_hand, true);
 
-    // temp
-    thing.vel = (Vec){ FX(0), FX(0) };
-    thing.pos = (Vec){ FXi(140), FXi(60) };
+    Vec scroll0 = (Vec){ FX(0), FX(0) };
+    Vec dscroll0 = (Vec){ FXf(0.03), FXf(0.01) };
+    Vec scroll1 = (Vec){ FX(0), FX(0) };
+    Vec dscroll1 = (Vec){ FXf(0.1), FXf(0.15) };
 
-    thing_origin.vel = (Vec){ FX(0), FX(0) };
-    thing_origin.pos = (Vec){ FXi(140), FXi(60) };
+    int test = -1;
 
-    Vec scroll = (Vec){ FX(0), FX(0) };
-    Vec dscroll = (Vec){ FXf(0.4), FXf(0.3) };
-    
     while (true) {
         vid_vsync();
-        scroll = vec_add(scroll, dscroll);
-        REG_BG2HOFS = fxtoi(scroll.x);
-        REG_BG2VOFS = fxtoi(scroll.y);
+        scroll0 = vec_add(scroll0, dscroll0);
+        REG_BG0HOFS = fxtoi(scroll0.x);
+        REG_BG0VOFS = fxtoi(scroll0.y);
+
+        scroll1 = vec_add(scroll1, dscroll1);
+        REG_BG1HOFS = fxtoi(scroll1.x);
+        REG_BG1VOFS = fxtoi(scroll1.y);
 
         // drawing
         oam_init(oam_mem, 256);
@@ -522,8 +417,6 @@ int main()
         oam_next = draw_balls(oam_next);
         oam_next = draw_hand(&g.left_hand, oam_next);
         oam_next = draw_hand(&g.right_hand, oam_next);
-        oam_next = draw_thing(&thing, oam_next);
-        oam_next = draw_thing(&thing_origin, oam_next);
 
         key_poll();
        
@@ -532,7 +425,7 @@ int main()
             Ball *b = new_ball();
             if (b) {
                 b->state = BALL_AIRBORNE;
-                b->pos.x = itofx(CATCH_POINT_X);
+                b->pos.x = itofx(SPAWN_X);
                 b->pos.y = itofx(-10);
                 b->vel.x = FX(0);
                 b->vel.y = FX(0);
@@ -541,7 +434,6 @@ int main()
 
         simulate_hand(&g.left_hand);
         simulate_hand(&g.right_hand);
-        simulate_thing(&thing);
 
         // physics
         for_balls {
